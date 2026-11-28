@@ -33,6 +33,8 @@ export class TypeColorsConfig extends HandlebarsApplicationMixin(ApplicationV2) 
     const customTypes  = game.settings.get(MODULE_ID, "customCreatureTypes") ?? [];
     return {
       defaultBloodColor: game.settings.get(MODULE_ID, "bloodColor") ?? "#8b0000",
+      derezColor:        game.settings.get(MODULE_ID, "derezColor") ?? "#35d6ff",
+      derezHostileColor: game.settings.get(MODULE_ID, "derezHostileColor") ?? "#ff6a1f",
       types: Object.entries(CREATURE_TYPES).map(([key, cfg]) => {
         const current = savedStyles[key] || cfg.deathStyle || "blood";
         return {
@@ -69,6 +71,15 @@ export class TypeColorsConfig extends HandlebarsApplicationMixin(ApplicationV2) 
       const input = this.element.querySelector(`input[name="defaultBloodColor"]`);
       if (input) input.value = ev.currentTarget.dataset.default ?? "#8b0000";
     });
+
+    // Reset a circuit color
+    for (const btn of this.element.querySelectorAll(".reset-color")) {
+      btn.addEventListener("click", ev => {
+        const { target, default: fallback } = ev.currentTarget.dataset;
+        const input = this.element.querySelector(`input[name="${target}"]`);
+        if (input) input.value = fallback;
+      });
+    }
 
     // Clear all persisted blood on the current scene (GM only)
     this.element.querySelector(".atde-clear-blood")?.addEventListener("click", async () => {
@@ -123,6 +134,10 @@ export class TypeColorsConfig extends HandlebarsApplicationMixin(ApplicationV2) 
     if (data.defaultBloodColor) {
       await game.settings.set(MODULE_ID, "bloodColor", data.defaultBloodColor);
     }
+
+    // Circuit colors for the digitized style
+    if (data.derezColor) await game.settings.set(MODULE_ID, "derezColor", data.derezColor);
+    if (data.derezHostileColor) await game.settings.set(MODULE_ID, "derezHostileColor", data.derezHostileColor);
 
     // Per-type colors + death styles
     const colors = {};

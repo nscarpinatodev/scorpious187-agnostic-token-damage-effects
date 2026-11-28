@@ -52,6 +52,23 @@ export function registerSettings(refreshAllVisibleTokens) {
     default: ""
   });
 
+  // ── Effect Style ──────────────────────────────────────────────────────────
+  // "organic" is blood; "derez" is the digitized style for worlds set on the
+  // Grid, where damage breaks a token up into lit fragments instead.
+  game.settings.register(MODULE_ID, "effectTheme", {
+    name: "ATDE.settings.effectTheme.name",
+    hint: "ATDE.settings.effectTheme.hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      organic: "ATDE.settings.effectTheme.choices.organic",
+      derez: "ATDE.settings.effectTheme.choices.derez"
+    },
+    default: "organic",
+    onChange: () => refreshAllVisibleTokens()
+  });
+
   // ── Token Coloration ──────────────────────────────────────────────────────
   game.settings.register(MODULE_ID, "enableSaturation", {
     name: "ATDE.settings.enableSaturation.name",
@@ -258,6 +275,24 @@ export function registerSettings(refreshAllVisibleTokens) {
     config: false,
     type: String,
     default: "#8b0000",
+    onChange: () => refreshAllVisibleTokens()
+  });
+
+  // Circuit colours for the digitized style: the default (friendly) one and
+  // the one hostile tokens carry. Edited in the colours dialog.
+  game.settings.register(MODULE_ID, "derezColor", {
+    scope: "world",
+    config: false,
+    type: String,
+    default: "#35d6ff",
+    onChange: () => refreshAllVisibleTokens()
+  });
+
+  game.settings.register(MODULE_ID, "derezHostileColor", {
+    scope: "world",
+    config: false,
+    type: String,
+    default: "#ff6a1f",
     onChange: () => refreshAllVisibleTokens()
   });
 

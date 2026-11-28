@@ -22,9 +22,19 @@ export const HP_PRESETS = {
   },
   dnd5e: {
     label: "D&D 5e",
-    changedPaths: ["system.attributes.hp.value", "system.attributes.hp.max"],
-    resolver: actor => resolveByPaths(actor, "system.attributes.hp.value", "system.attributes.hp.max"),
-    typeResolver: actor => foundry.utils.getProperty(actor, "system.details.type.value") ?? null
+    changedPaths: ["system.attributes.hp.value", "system.attributes.hp.max", "system.attributes.hp.tempmax"],
+    // effectiveMax includes temporary changes to the maximum (hp.tempmax), so a
+    // creature whose maximum was lowered is not shown as wounded at full HP.
+    resolver: actor =>
+      resolveByPaths(actor, "system.attributes.hp.value", "system.attributes.hp.effectiveMax") ??
+      resolveByPaths(actor, "system.attributes.hp.value", "system.attributes.hp.max"),
+    typeResolver: actor => {
+      if (actor.type === "vehicle") return "vehicle";
+      const type = foundry.utils.getProperty(actor, "system.details.type");
+      if (typeof type === "string") return type;
+      // A "custom" type keeps its name in type.custom.
+      return (type?.value === "custom" ? type.custom : type?.value) || type?.custom || null;
+    }
   },
   pf1e: {
     label: "Pathfinder 1e",
@@ -91,8 +101,11 @@ export const HP_PRESETS = {
     changedPaths: ["system.health.value", "system.health.max"],
     resolver: actor => resolveByPaths(actor, "system.health.value", "system.health.max"),
     typeResolver: actor => {
-      // Actor type "robot" is always a construct
-      if (actor.type === "robot") return "construct";
+      // Robots and vehicles are machines, whatever their origin says
+      if (actor.type === "robot" || actor.type === "vehicle") return "construct";
+
+      const bodyType = foundry.utils.getProperty(actor, "system.bodyType");
+      if (bodyType === "robot") return "construct";
 
       const origin = foundry.utils.getProperty(actor, "system.origin");
       if (origin && typeof origin === "string") {
@@ -104,6 +117,7 @@ export const HP_PRESETS = {
         if (o.includes("plant"))                                                   return "plant";
         // "Mutated Human", "Human", "Vault Dweller", "Super Mutant" etc. → humanoid
       }
+      if (bodyType === "quadruped" || bodyType === "flyingInsect") return "beast";
       return "humanoid";
     }
   },

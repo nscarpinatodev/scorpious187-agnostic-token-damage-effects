@@ -2,23 +2,34 @@ import { MODULE_ID } from "./presets.js";
 import { createPoolDecalGraphic, createTrailDecalGraphic } from "./effects.js";
 import { dlog } from "./log.js";
 
-// Persistent blood decals.
+// Decal records.
 //
 // Live rendering during a session is already handled per-client by the runtime
 // effects (each client's move/HP hooks draw their own pools and trails). This
-// module's job is only to make those marks *survive a reload* and appear for
-// clients that load the scene later.
+// module's job is to bring those marks back after the canvas has been redrawn.
 //
-// Records are stored on the active scene's flag. Each carries a seed so the
-// exact blob shape is reproduced identically everywhere. We draw persisted
-// decals ONLY on canvasReady (fresh load / late join) — never in reaction to
-// new records mid-session, which would double up with the live runtime effect.
+// Every decal is described by a record, which carries a seed so the exact shape
+// is reproduced identically everywhere. Records are kept in two places:
+//
+//  - In memory, on every client, for the session. A canvas redraw (changing
+//    the viewed Level, editing the scene, coming back from another scene)
+//    destroys the live graphics; these records put the decals back.
+//  - On the active scene's flag, written by the GM when "Persist Blood Between
+//    Reloads" is on, so decals survive a reload and reach clients that load the
+//    scene later. When it is on, the flag is what gets redrawn, so every client
+//    converges on the GM's copy.
+//
+// Records are drawn ONLY on canvasReady — never in reaction to new records
+// mid-session, which would double up with the live runtime effect.
 
 const FLAG = "decals";
 const MAX_DECALS = 500; // safety cap to bound flag size
 
 // decalId -> PIXI.Graphics currently drawn on the active scene
 const DRAWN = new Map();
+
+// sceneId -> records made on this client this session
+const SESSION = new Map();
 
 let _idCounter = 0;
 function newId() {
@@ -39,6 +50,17 @@ function getRecords(scene = currentScene()) {
   return scene.getFlag(MODULE_ID, FLAG) ?? [];
 }
 
+function sessionRecords(scene = currentScene()) {
+  if (!scene) return [];
+  return SESSION.get(scene.id) ?? [];
+}
+
+// The records a redraw works from: the scene flag when persistence is on (the
+// GM's copy), this client's own session records when it is off.
+function activeRecords(scene = currentScene()) {
+  return persistenceEnabled() ? getRecords(scene) : sessionRecords(scene);
+}
+
 function isExpired(rec, now) {
   return rec.lifetimeMs != null && (now - rec.bornMs) > rec.lifetimeMs;
 }
@@ -52,11 +74,10 @@ function undraw(id) {
   DRAWN.delete(id);
 }
 
-// GM-only: append decal records to the active scene (batched into one write).
+// Record new decals for the active scene: in this client's session memory
+// always, and (GM only, persistence on) on the scene flag in one batched write.
 export async function addDecals(records, { bornMs, lifetimeMs, tokenId } = {}) {
   if (!records?.length) return;
-  if (!game.user?.isGM) return;
-  if (!persistenceEnabled()) return;
 
   const scene = currentScene();
   if (!scene) return;
@@ -70,14 +91,46 @@ export async function addDecals(records, { bornMs, lifetimeMs, tokenId } = {}) {
     ...r
   }));
 
+  let mine = sessionRecords(scene).concat(stamped);
+  if (mine.length > MAX_DECALS) mine = mine.slice(mine.length - MAX_DECALS);
+  SESSION.set(scene.id, mine);
+
+  if (!game.user?.isGM) return;
+  if (!persistenceEnabled()) return;
+
   let all = getRecords(scene).concat(stamped);
   if (all.length > MAX_DECALS) all = all.slice(all.length - MAX_DECALS);
   await scene.setFlag(MODULE_ID, FLAG, all);
 }
 
-// GM-only: drop the pool record for a token when it's revived.
+// Forget session records matching `test` on the active scene, and take down
+// any of them that a redraw has put on the canvas.
+function forgetSession(test) {
+  const scene = currentScene();
+  if (!scene) return;
+  const mine = sessionRecords(scene);
+  const gone = mine.filter(test);
+  if (!gone.length) return;
+  SESSION.set(scene.id, mine.filter(r => !test(r)));
+  if (!persistenceEnabled()) for (const r of gone) undraw(r.id);
+}
+
+// A token is gone (or its effects were switched off): its session decals go too.
+export function forgetTokenDecals(tokenId) {
+  if (tokenId) forgetSession(r => r.tokenId === tokenId);
+}
+
+// "Clear Scene Blood" reached this client: drop everything it remembers.
+export function forgetSceneDecals() {
+  forgetSession(() => true);
+}
+
+// Drop the pool record for a token when it's revived. Every client forgets its
+// own; the GM also removes the persisted one.
 export async function removePoolDecalForToken(tokenId) {
-  if (!game.user?.isGM || !tokenId) return;
+  if (!tokenId) return;
+  forgetSession(r => r.kind === "pool" && r.tokenId === tokenId);
+  if (!game.user?.isGM) return;
   const scene = currentScene();
   if (!scene) return;
   const all = getRecords(scene);
@@ -98,15 +151,15 @@ export async function clearSceneDecals() {
   });
 }
 
-// Full (re)draw of all live records. Called on canvasReady — the tokens layer
-// was just rebuilt so previously drawn graphics are already gone.
+// Full (re)draw of all live records. Called on canvasReady — the canvas was
+// just rebuilt so previously drawn graphics are already gone.
 export function redrawAll() {
   DRAWN.clear();
-  if (!canvas?.ready || !persistenceEnabled()) return;
+  if (!canvas?.ready) return;
 
   const now = Date.now();
   let drawn = 0;
-  for (const rec of getRecords()) {
+  for (const rec of activeRecords()) {
     if (isExpired(rec, now)) continue;
     const g = rec.kind === "pool" ? createPoolDecalGraphic(rec) : createTrailDecalGraphic(rec);
     if (g) { DRAWN.set(rec.id, g); drawn++; }
@@ -119,7 +172,7 @@ export function redrawAll() {
 // runtime effects already cover newly created decals for connected clients.
 export function onRecordsChanged() {
   if (!canvas?.ready) return;
-  const liveIds = new Set(getRecords().map(r => r.id));
+  const liveIds = new Set(activeRecords().map(r => r.id));
   for (const id of [...DRAWN.keys()]) {
     if (!liveIds.has(id)) undraw(id);
   }
@@ -129,13 +182,17 @@ export function onRecordsChanged() {
 export function sweepExpired() {
   if (!canvas?.ready) return;
   const now = Date.now();
-  const records = getRecords();
-  const recById = new Map(records.map(r => [r.id, r]));
+  const scene = currentScene();
+  const recById = new Map(activeRecords(scene).map(r => [r.id, r]));
 
   for (const id of [...DRAWN.keys()]) {
     const rec = recById.get(id);
     if (!rec || isExpired(rec, now)) undraw(id);
   }
+
+  if (scene && SESSION.has(scene.id)) SESSION.set(scene.id, sessionRecords(scene).filter(r => !isExpired(r, now)));
+
+  const records = getRecords(scene);
 
   if (game.user?.isGM) {
     const next = records.filter(r => !isExpired(r, now));

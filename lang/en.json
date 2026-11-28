@@ -1,6 +1,7 @@
 {
   "ATDE.headers.debug": "Debug",
   "ATDE.headers.hpDetection": "HP Detection",
+  "ATDE.headers.effectStyle": "Effect Style",
   "ATDE.headers.tokenColoration": "Token Coloration",
   "ATDE.headers.hitFlash": "Hit Flash",
   "ATDE.headers.damageSplatter": "Damage Splatter",
@@ -20,6 +21,11 @@
   "ATDE.settings.customHpMaxPath.hint": "Example: system.attributes.hp.max",
   "ATDE.settings.customCreatureTypePath.name": "Custom Creature Type Path",
   "ATDE.settings.customCreatureTypePath.hint": "Data path for creature type on the Custom HP preset. Returns a string or array. Example: system.details.type.value",
+
+  "ATDE.settings.effectTheme.name": "Damage Style",
+  "ATDE.settings.effectTheme.hint": "Organic: tokens bleed. Digitized: for worlds set on the Grid. Tokens are programs, so a wounded one glitches and drops out in blocks, a blow knocks lit fragments off it, and a kill derezzes it into a scatter of cubes. Every blood setting below applies to its digitized counterpart. With TRON Identity Rings active, each token's effects take the color of its identity ring; otherwise colors come from the circuit colors in the Blood Colors dialog (by token disposition).",
+  "ATDE.settings.effectTheme.choices.organic": "Organic (blood)",
+  "ATDE.settings.effectTheme.choices.derez": "Digitized (derez)",
 
   "ATDE.settings.enableSaturation.name": "Enable HP Desaturation",
   "ATDE.settings.enableSaturation.hint": "Desaturate tokens as HP decreases. Uses Token Magic FX when available, otherwise a built-in colour filter.",
@@ -89,6 +95,10 @@
   "ATDE.dialog.intro": "Configure the global default blood color, per-type colors, death styles, and custom creature type rules. Custom types are matched before built-in types.",
   "ATDE.dialog.globalDefault": "Global Default",
   "ATDE.dialog.defaultBloodColor": "Default Blood Color",
+  "ATDE.dialog.derezHeader": "Digitized Style",
+  "ATDE.dialog.derezHint": "Circuit colors used when Damage Style is Digitized, for tokens that have no TRON identity ring (with TRON Identity Rings active, a token's ring color is used instead). Friendly tokens (and any without a side) take the default color, hostile tokens the hostile one, and neutral tokens a plain white light. A token's Blood Color Override always wins, and the custom types below win over these two colors.",
+  "ATDE.dialog.derezColor": "Circuit Color",
+  "ATDE.dialog.derezHostileColor": "Hostile Circuit Color",
   "ATDE.dialog.builtInTypes": "Built-in Types",
   "ATDE.dialog.suppressed": "Blood effects suppressed — desaturation still applies.",
   "ATDE.dialog.death": "Death:",

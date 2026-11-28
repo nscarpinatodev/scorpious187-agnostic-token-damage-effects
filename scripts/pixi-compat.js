@@ -1,7 +1,7 @@
 // PIXI forward-compat abstraction.
 //
 // Foundry v13/v14 ship PIXI v7, whose Graphics fill model (beginFill/endFill)
-// and filter namespace (PIXI.filters.*) were removed/reorganised in PIXI v8.
+// was removed in PIXI v8, and whose filter classes moved out of PIXI.filters.
 // This module isolates every v7-specific idiom the effects code uses so that a
 // future Foundry that moves to v8 can be supported by editing only this file.
 //
@@ -39,9 +39,16 @@ export function textureFromCanvas(canvas) {
   return PIXI.Texture.from(canvas);
 }
 
+// Filter classes live at the top level of the PIXI namespace from v7.1 on;
+// reading them from PIXI.filters logs a deprecation warning there. Fall back
+// to PIXI.filters only for a build that has nothing at the top level.
+function filterClass(name) {
+  return PIXI[name] ?? PIXI.filters?.[name];
+}
+
 // Displacement filter over a sprite, with an isotropic scale.
 export function makeDisplacementFilter(sprite, scale) {
-  const Ctor = IS_V8 ? PIXI.DisplacementFilter : PIXI.filters.DisplacementFilter;
+  const Ctor = filterClass("DisplacementFilter");
   const filter = new Ctor(sprite);
   if (filter.scale?.set) filter.scale.set(scale);
   return filter;
@@ -49,12 +56,12 @@ export function makeDisplacementFilter(sprite, scale) {
 
 // Soft blur filter.
 export function makeBlurFilter(strength = 1, quality = 2) {
-  const Ctor = IS_V8 ? PIXI.BlurFilter : PIXI.filters.BlurFilter;
+  const Ctor = filterClass("BlurFilter");
   return new Ctor(strength, quality);
 }
 
 // Colour-matrix filter (used for the Token-Magic-FX-free colour fallback).
 export function makeColorMatrixFilter() {
-  const Ctor = IS_V8 ? PIXI.ColorMatrixFilter : PIXI.filters.ColorMatrixFilter;
+  const Ctor = filterClass("ColorMatrixFilter");
   return new Ctor();
 }
