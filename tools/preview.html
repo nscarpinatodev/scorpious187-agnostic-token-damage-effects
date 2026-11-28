@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ATDE decal preview</title>
+<style>
+  body { margin: 0; background: #111; color: #ccc; font: 13px/1.4 system-ui, sans-serif; }
+  header { padding: 6px 12px; }
+  header button { margin-left: 8px; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<!--
+  Development preview of the ground-decal drawing code (scripts/draw-blood.js
+  and scripts/draw-derez.js), outside Foundry. Not shipped with the module.
+
+  Serve the repository root (python -m http.server 8377) and open
+  /tools/preview.html. It needs PIXI 7 at tools/vendor/pixi.min.js: copy it from
+  the Foundry install (resources/app/node_modules/pixi.js/dist/pixi.min.js).
+  Add ?seed=123 to the address for a different set of shapes, ?zoom=2 (with
+  &x=..&y=.. for the top-left corner) to look closer, ?progress=0.5 to see pools
+  part-way through spreading.
+-->
+<header>
+  ATDE decal preview <span id="info"></span>
+  <button id="reseed">New seed</button>
+</header>
+<script src="vendor/pixi.min.js"></script>
+<script type="module">
+import { mulberry32 } from "../scripts/rng.js";
+import * as Blood from "../scripts/draw-blood.js";
+import * as Derez from "../scripts/draw-derez.js";
+
+const params = new URLSearchParams(location.search);
+const seed0 = Number(params.get("seed") ?? 7);
+const zoom = Number(params.get("zoom") ?? 1);
+const progress = Number(params.get("progress") ?? 1);
+document.getElementById("info").textContent = `seed ${seed0}`;
+document.getElementById("reseed").onclick = () => {
+  params.set("seed", String(Math.floor(Math.random() * 100000)));
+  location.search = params.toString();
+};
+
+const W = 1500;
+const H = 1080;
+const app = new PIXI.Application({ width: W, height: H, backgroundColor: 0x111111, antialias: true });
+document.body.appendChild(app.view);
+const root = new PIXI.Container();
+root.scale.set(zoom);
+root.x = -Number(params.get("x") ?? 0) * zoom;
+root.y = -Number(params.get("y") ?? 0) * zoom;
+app.stage.addChild(root);
+
+let n = 0;
+const nextSeed = () => (seed0 * 7919) + (n++ * 104729);
+
+function floor(y, h, fill, line, lineAlpha) {
+  const g = new PIXI.Graphics();
+  g.beginFill(fill, 1).drawRect(0, y, W, h).endFill();
+  g.lineStyle(1, line, lineAlpha);
+  for (let x = 0; x <= W; x += 100) g.moveTo(x, y).lineTo(x, y + h);
+  for (let yy = y; yy <= y + h; yy += 100) g.moveTo(0, yy).lineTo(W, yy);
+  root.addChild(g);
+}
+
+function label(text, x, y, color = 0xdddddd) {
+  const t = new PIXI.Text(text, { fontFamily: "system-ui, sans-serif", fontSize: 12, fill: color });
+  t.x = x;
+  t.y = y;
+  root.addChild(t);
+}
+
+function token(x, y, color = 0xffffff) {
+  const g = new PIXI.Graphics();
+  g.lineStyle(1.5, color, 0.35).drawCircle(x, y, 46);
+  root.addChild(g);
+}
+
+function decal(x, y, alpha, draw, rotation = 0) {
+  const g = new PIXI.Graphics();
+  g.x = x;
+  g.y = y;
+  g.alpha = alpha;
+  g.rotation = rotation;
+  draw(g, mulberry32(nextSeed() >>> 0));
+  root.addChild(g);
+  return g;
+}
+
+const RED = 0x8b0000;
+
+// ── Organic ────────────────────────────────────────────────────────────────
+floor(0, 700, 0x7d756a, 0x000000, 0.12);
+
+label("drips (marks)", 10, 6, 0x222222);
+for (let i = 0; i < 7; i++) decal(50 + (i * 70), 60, 0.84, (g, rng) => Blood.drawMark(g, RED, rng));
+label("moving drips (smears), travelling right / down-right", 10, 106, 0x222222);
+for (let i = 0; i < 7; i++) decal(50 + (i * 70), 150, 0.84, (g, rng) => Blood.drawSmear(g, RED, rng), i > 3 ? 0.6 : 0);
+
+label("green / grey blood", 520, 6, 0x222222);
+decal(560, 60, 0.84, (g, rng) => Blood.drawMark(g, 0x4aaa00, rng));
+decal(630, 60, 0.84, (g, rng) => Blood.drawMark(g, 0x808080, rng));
+decal(560, 150, 0.84, (g, rng) => Blood.drawSmear(g, 0x4aaa00, rng));
+decal(630, 150, 0.84, (g, rng) => Blood.drawSmear(g, 0x4b0082, rng));
+
+const splats = [
+  { x: 820, y: 110, amount: 0.08, directed: false, angle: 0.4, note: "8% hit, no attacker" },
+  { x: 1090, y: 110, amount: 0.3, directed: true, angle: 0, note: "30% hit from the left" },
+  { x: 1340, y: 130, amount: 0.3, directed: false, angle: 2.2, note: "30% hit, no attacker" },
+  { x: 180, y: 340, amount: 0.6, directed: true, angle: 0.5, note: "60% hit from upper left" },
+  { x: 620, y: 360, amount: 1, directed: true, angle: 0, note: "100% hit from the left" }
+];
+for (const s of splats) {
+  token(s.x, s.y, 0x000000);
+  label(s.note, s.x - 60, s.y - 70, 0x222222);
+  decal(s.x, s.y, 0.84, (g, rng) => {
+    const shape = Blood.buildSplat(rng, { half: 50, amount: s.amount, directed: s.directed, angle: s.angle });
+    Blood.drawSplat(g, RED, shape);
+  });
+}
+
+const pools = [
+  { x: 1050, y: 380, style: "blood", color: RED },
+  { x: 1320, y: 380, style: "blood", color: RED, wall: true },
+  { x: 130, y: 580, style: "blood", color: 0x7a0000 },
+  { x: 390, y: 580, style: "dust", color: 0x808080 },
+  { x: 650, y: 580, style: "oil", color: 0x5a3010 },
+  { x: 910, y: 580, style: "sap", color: 0x1a5c1a },
+  { x: 1170, y: 580, style: "ooze", color: 0x4aaa00 },
+  { x: 1400, y: 590, style: "blood", color: 0x4b0082 }
+];
+for (const p of pools) {
+  token(p.x, p.y, 0x000000);
+  label(`${p.style} pool${p.wall ? " against a wall" : ""}`, p.x - 60, p.y - 100, 0x222222);
+  decal(p.x, p.y, 0.8, (g, rng) => {
+    const shape = Blood.buildPool(rng, 45);
+    if (p.wall) {
+      // A wall 30 px to the right: arms may not cross x = 30.
+      for (const arm of shape.arms) {
+        const full = arm.body + arm.extra;
+        if (arm.cos * full > 30) arm.limit = Math.max(0, (30 / arm.cos) - 2);
+      }
+      for (const it of [...shape.sats, ...shape.glints]) if (it.x > 28) it.hidden = true;
+      const w = new PIXI.Graphics();
+      w.lineStyle(3, 0x222222, 1).moveTo(p.x + 31, p.y - 110).lineTo(p.x + 31, p.y + 110);
+      root.addChild(w);
+    }
+    Blood.drawPool(g, shape, p.color, Blood.POOL_STYLES[p.style], progress);
+  });
+}
+
+// ── Digitized ──────────────────────────────────────────────────────────────
+floor(700, 380, 0x05090f, 0x35d6ff, 0.16);
+const CYAN = 0x35d6ff;
+const ORANGE = 0xff6a1f;
+
+label("fragments (marks)", 10, 706);
+for (let i = 0; i < 5; i++) decal(40 + (i * 55), 750, 1, (g, rng) => Derez.drawMark(g, i > 2 ? ORANGE : CYAN, rng));
+label("shed on the move (smears)", 10, 790);
+for (let i = 0; i < 5; i++) decal(40 + (i * 60), 830, 1, (g, rng) => Derez.drawSmear(g, i > 2 ? ORANGE : CYAN, rng), i > 2 ? 0.6 : 0);
+
+const hits = [
+  { x: 420, y: 800, amount: 0.3, directed: true, angle: 0, color: CYAN, note: "30% hit from the left" },
+  { x: 720, y: 800, amount: 0.8, directed: true, angle: -0.5, color: ORANGE, note: "80% hit from lower left" },
+  { x: 150, y: 960, amount: 0.3, directed: false, angle: 1, color: 0xe4f6ff, note: "30% hit, neutral, no attacker" }
+];
+for (const h of hits) {
+  token(h.x, h.y, h.color);
+  label(h.note, h.x - 60, h.y - 70);
+  decal(h.x, h.y, 1, (g, rng) => {
+    const shape = Derez.buildSplat(rng, { half: 50, amount: h.amount, directed: h.directed, angle: h.angle });
+    Derez.drawSplat(g, h.color, shape, 1);
+  });
+}
+
+const piles = [
+  { x: 1010, y: 890, color: CYAN, note: "derezzed (friendly)" },
+  { x: 1320, y: 890, color: ORANGE, note: "derezzed (hostile)" },
+  { x: 520, y: 980, color: CYAN, note: "derezzed, large token", radius: 90 }
+];
+for (const p of piles) {
+  label(p.note, p.x - 60, p.y - 150);
+  decal(p.x, p.y, 1, (g, rng) => {
+    const shape = Derez.buildPool(rng, p.radius ?? 45);
+    Derez.drawPool(g, shape, p.color, Derez.PILE_STYLE, progress);
+  });
+}
+</script>
+</body>
+</html>
