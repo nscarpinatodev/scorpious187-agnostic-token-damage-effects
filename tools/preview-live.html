@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ATDE live effects preview</title>
+<style>
+  body { margin: 0; background: #111; color: #ccc; font: 13px/1.4 system-ui, sans-serif; }
+  header { padding: 6px 12px; }
+  header button { margin-right: 6px; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<!--
+  Development preview of scripts/effects.js running against a stand-in for
+  Foundry's canvas: the animated effects (bleeding and corruption overlays, hit
+  flashes, spatter, trails, death pools) without starting a world. Not shipped
+  with the module. Served and set up the same way as preview.html.
+
+  Left half: the organic style. Right half: the digitized style. The dark bar
+  on each side is a wall, to show decals stopping at it.
+-->
+<header>
+  <button data-act="hit">Hit both</button>
+  <button data-act="bighit">Heavy hit</button>
+  <button data-act="walk">Walk</button>
+  <button data-act="kill">Kill</button>
+  <button data-act="teardown">Tear down + redraw</button>
+  <span id="log"></span>
+</header>
+<script src="vendor/pixi.min.js"></script>
+<script type="module">
+const W = 1400;
+const H = 700;
+const app = new PIXI.Application({ width: W, height: H, backgroundColor: 0x111111, antialias: true });
+document.body.appendChild(app.view);
+
+// ── A stand-in for the parts of Foundry that effects.js touches ─────────────
+const SETTINGS = {
+  bloodColor: "#8b0000",
+  bleedingDropCount: 12,
+  enableBloodTrails: true,
+  bloodTrailSpacing: 35,
+  bloodTrailLifetime: 180,
+  bloodPoolLifetime: 180
+};
+globalThis.game = { settings: { get: (_id, key) => SETTINGS[key] } };
+
+function lineSegmentIntersection(a, b, c, d) {
+  const dx1 = b.x - a.x, dy1 = b.y - a.y, dx2 = d.x - c.x, dy2 = d.y - c.y;
+  const den = (dx1 * dy2) - (dy1 * dx2);
+  if (Math.abs(den) < 1e-9) return null;
+  const t0 = (((c.x - a.x) * dy2) - ((c.y - a.y) * dx2)) / den;
+  const t1 = (((c.x - a.x) * dy1) - ((c.y - a.y) * dx1)) / den;
+  return { x: a.x + (dx1 * t0), y: a.y + (dy1 * t0), t0, t1 };
+}
+
+class PrimaryCanvasContainer extends PIXI.Container {}
+globalThis.foundry = {
+  utils: { lineSegmentIntersection },
+  canvas: {
+    primary: { PrimaryCanvasContainer },
+    groups: { PrimaryCanvasGroup: { BACKGROUND_ELEVATION: 0, SORT_LAYERS: { TILES: 500 } } }
+  }
+};
+
+const floorG = new PIXI.Graphics();
+floorG.beginFill(0x7d756a).drawRect(0, 0, W / 2, H).endFill();
+floorG.beginFill(0x05090f).drawRect(W / 2, 0, W / 2, H).endFill();
+for (let x = 0; x <= W; x += 100) floorG.lineStyle(1, x < W / 2 ? 0x000000 : 0x35d6ff, 0.14).moveTo(x, 0).lineTo(x, H);
+for (let y = 0; y <= H; y += 100) {
+  floorG.lineStyle(1, 0x000000, 0.14).moveTo(0, y).lineTo(W / 2, y);
+  floorG.lineStyle(1, 0x35d6ff, 0.14).moveTo(W / 2, y).lineTo(W, y);
+}
+app.stage.addChild(floorG);
+
+let primary;
+let tokensLayer;
+const WALLS = [[440, 120, 440, 480], [1140, 120, 1140, 480]];
+const wallG = new PIXI.Graphics();
+for (const c of WALLS) wallG.lineStyle(5, 0x2a2a2a, 1).moveTo(c[0], c[1]).lineTo(c[2], c[3]);
+
+function buildCanvas() {
+  primary = new PIXI.Container();
+  tokensLayer = new PIXI.Container();
+  app.stage.addChild(primary, tokensLayer, wallG);
+  globalThis.canvas = {
+    ready: true,
+    primary,
+    tokens: tokensLayer,
+    scene: { id: "scene", levels: new Map() },
+    level: null,
+    grid: { size: 100 },
+    app,
+    masks: {},
+    walls: { placeables: WALLS.map((coords) => ({ coords, isOpen: false, document: { move: 20, door: 0 } })) }
+  };
+}
+
+function makeToken(id, x, y, color) {
+  const t = new PIXI.Container();
+  t.id = id;
+  t.w = 100;
+  t.h = 100;
+  t.x = x - 50;
+  t.y = y - 50;
+  const art = new PIXI.Graphics();
+  art.beginFill(0x1c2530).lineStyle(4, color, 1).drawCircle(50, 50, 44).endFill();
+  art.beginFill(color, 0.8).drawCircle(50, 50, 12).endFill();
+  t.addChild(art);
+  t.art = art;
+  Object.defineProperty(t, "center", { get() { return { x: this.x + 50, y: this.y + 50 }; } });
+  t.document = { id, level: null, get object() { return t; } };
+  tokensLayer.addChild(t);
+  return t;
+}
+
+const FX = await import("../scripts/effects.js");
+
+const CYAN = 0x35d6ff;
+let blood;
+let prog;
+let attackerB;
+let attackerP;
+const records = [];
+
+function setup() {
+  buildCanvas();
+  attackerB = makeToken("ab", 120, 300, 0xbbbbbb);
+  blood = makeToken("b", 300, 300, 0xaa3333);
+  attackerP = makeToken("ap", 820, 300, 0xff6a1f);
+  prog = makeToken("p", 1000, 300, CYAN);
+  FX.ensureBleedingOverlay(blood, null, "blood");
+  FX.ensureBleedingOverlay(prog, CYAN, "derez");
+}
+
+const log = (text) => { document.getElementById("log").textContent = text; };
+
+const acts = {
+  hit(amount = 0.25) {
+    FX.playHitFlash(blood, 0xff2222, "blood");
+    FX.playHitFlash(prog, CYAN, "derez");
+    records.push(...FX.dropDamageSplatter(blood.document, amount, null, "blood", attackerB.center));
+    records.push(...FX.dropDamageSplatter(prog.document, amount, CYAN, "derez", attackerP.center));
+    log(`hit ${Math.round(amount * 100)}%`);
+  },
+  bighit() { acts.hit(0.8); },
+  walk() {
+    for (const [t, fx, color] of [[blood, "blood", null], [prog, "derez", CYAN]]) {
+      const from = { x: t.x, y: t.y };
+      const to = { x: t.x - 20, y: t.y + 260 };
+      t.x = to.x;
+      t.y = to.y;
+      records.push(...FX.dropPathTrail(t.document, [from, to], color, fx));
+    }
+    log("walked");
+  },
+  kill() {
+    FX.removeBleedingOverlay("b");
+    FX.removeBleedingOverlay("p");
+    blood.art.alpha = 0.15;
+    prog.art.alpha = 0;
+    const a = FX.ensureBloodPool(blood, null, "blood");
+    const b = FX.ensureBloodPool(prog, CYAN, "derez");
+    if (a) records.push({ kind: "pool", ...a });
+    if (b) records.push({ kind: "pool", ...b });
+    log("killed");
+  },
+  // What a change of viewed Level does: the canvas is destroyed and rebuilt,
+  // and the decals come back from their records.
+  teardown() {
+    FX.clearAllRuntime();
+    primary.destroy({ children: true });
+    tokensLayer.destroy({ children: true });
+    setup();
+    FX.removeBleedingOverlay("b");
+    FX.removeBleedingOverlay("p");
+    const now = Date.now();
+    for (const rec of records) {
+      const stamped = { bornMs: now - 30_000, ...rec };
+      if (rec.kind === "pool") FX.createPoolDecalGraphic(stamped);
+      else FX.createTrailDecalGraphic(stamped);
+    }
+    log(`redrew ${records.length} decal(s) from records`);
+  }
+};
+
+setup();
+for (const btn of document.querySelectorAll("button[data-act]")) btn.onclick = () => acts[btn.dataset.act]();
+globalThis.acts = acts;
+globalThis.FX = FX;
+</script>
+</body>
+</html>

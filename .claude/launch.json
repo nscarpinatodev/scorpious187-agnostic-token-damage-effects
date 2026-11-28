@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "decal-preview",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-c",
+        "import http.server as h;H=h.SimpleHTTPRequestHandler;e=H.end_headers;H.end_headers=lambda s:(s.send_header('Cache-Control','no-store'),e(s))[1];h.ThreadingHTTPServer(('127.0.0.1',8377),H).serve_forever()"
+      ],
+      "port": 8377
+    }
+  ]
+}
