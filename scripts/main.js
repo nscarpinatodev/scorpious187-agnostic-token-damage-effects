@@ -11,6 +11,7 @@ import {
   removeBloodPool,
   clearRuntimeEffects,
   clearAllRuntimeBlood,
+  clearAllRuntime,
   maybeDropBloodTrail,
   dropPathTrail,
   dropDamageSplatter,
@@ -20,6 +21,8 @@ import { dlog } from "./log.js";
 import {
   addDecals,
   removePoolDecalForToken,
+  forgetTokenDecals,
+  forgetSceneDecals,
   clearSceneDecals,
   redrawAll,
   onRecordsChanged,
@@ -30,9 +33,11 @@ const PRE_MOVE = new Map();
 
 // True when a movement jumped the token to its destination (teleport / displace)
 // instead of travelling there. Blood trails represent blood dripping along a
-// path, so they must not be left for teleports. In Foundry V13 a teleport is
-// flagged either on the update operation (options.teleport) or by the movement
-// action's config (CONFIG.Token.movement.actions[<action>].teleport).
+// path, so they must not be left for teleports. Since Foundry V13 a teleport is
+// a property of the movement: of the waypoint, or of its movement action's
+// config (CONFIG.Token.movement.actions[<action>].teleport). The update
+// operation's own `teleport` flag is deprecated (it logs a warning when read
+// and goes away in V15), so it is not consulted.
 function isTeleportMovement(movement) {
   if (!movement) return false;
   const actions = CONFIG?.Token?.movement?.actions ?? {};
@@ -112,6 +117,7 @@ function injectSettingsUI(root) {
   };
 
   getEl("hpPreset")?.insertAdjacentElement("beforebegin", mkHeader("ATDE.headers.hpDetection"));
+  getEl("effectTheme")?.insertAdjacentElement("beforebegin", mkHeader("ATDE.headers.effectStyle"));
   getEl("enableSaturation")?.insertAdjacentElement("beforebegin", mkHeader("ATDE.headers.tokenColoration"));
   getEl("flashOnDamage")?.insertAdjacentElement("beforebegin", mkHeader("ATDE.headers.hitFlash"));
   getEl("enableDamageSplatter")?.insertAdjacentElement("beforebegin", mkHeader("ATDE.headers.damageSplatter"));
@@ -286,13 +292,24 @@ Hooks.on("canvasReady", () => {
   startSweep();
 });
 
+// The canvas is about to be torn down (scene change, a change of viewed Level,
+// any redraw): let go of every live effect before its graphics are destroyed.
+// Ground decals come back from their records on the next canvasReady.
+Hooks.on("canvasTearDown", () => {
+  clearAllRuntime();
+  PRE_MOVE.clear();
+});
+
 // React to persisted-decal changes from any client (clear-all, revive, prune).
 Hooks.on("updateScene", (scene, change) => {
   if (scene.id !== canvas?.scene?.id) return;
   if (!foundry.utils.hasProperty(change, `flags.${MODULE_ID}`)) return;
   onRecordsChanged();
   // A clear-all also wipes each client's live runtime blood (pools/trails/splatter).
-  if (foundry.utils.hasProperty(change, `flags.${MODULE_ID}.clearNonce`)) clearAllRuntimeBlood();
+  if (foundry.utils.hasProperty(change, `flags.${MODULE_ID}.clearNonce`)) {
+    clearAllRuntimeBlood();
+    forgetSceneDecals();
+  }
 });
 
 Hooks.on("createToken", tokenDoc => {
@@ -302,6 +319,7 @@ Hooks.on("createToken", tokenDoc => {
 
 Hooks.on("deleteToken", tokenDoc => {
   clearRuntimeEffects(tokenDoc.id);
+  if (tokenDoc.parent?.id === canvas?.scene?.id) forgetTokenDecals(tokenDoc.id);
   PRE_MOVE.delete(tokenDoc.id);
 });
 
@@ -318,7 +336,9 @@ Hooks.on("preUpdateToken", (tokenDoc, change) => {
 Hooks.on("updateToken", async (tokenDoc, change, options) => {
   // React to our own per-token flag changes (enable/disable, colour override)
   // so the token's visuals refresh on every client.
-  if (foundry.utils.hasProperty(change, `flags.${MODULE_ID}`)) {
+  // A change of ring colour matters too: in the digitized style a token's
+  // effects take the colour of its TRON identity ring.
+  if (foundry.utils.hasProperty(change, `flags.${MODULE_ID}`) || Object.hasOwn(change, "ring")) {
     queueTokenRefresh(tokenDoc);
   }
 
@@ -326,12 +346,13 @@ Hooks.on("updateToken", async (tokenDoc, change, options) => {
   if (!moved) return;
 
   // Teleports jump the token without travelling — leave no trail.
-  if (options?.teleport) { PRE_MOVE.delete(tokenDoc.id); return; }
+  const movement = options?._movement?.[tokenDoc.id] ?? tokenDoc.movement;
+  if (isTeleportMovement(movement)) { PRE_MOVE.delete(tokenDoc.id); return; }
 
   const actor = tokenDoc.actor;
   if (!actor) { PRE_MOVE.delete(tokenDoc.id); return; }
 
-  const { disabled, color: colorOverride, suppressBlood } = resolveEffectConfig(tokenDoc);
+  const { disabled, color: colorOverride, suppressBlood, fx } = resolveEffectConfig(tokenDoc);
   if (disabled) { PRE_MOVE.delete(tokenDoc.id); return; }
 
   const hp = getActorHp(actor);
@@ -348,24 +369,24 @@ Hooks.on("updateToken", async (tokenDoc, change, options) => {
   if (!prev) return;
 
   // Sparse marks at movement origin (existing system)
-  const rec = maybeDropBloodTrail(tokenDoc, prev.x, prev.y, colorOverride);
+  const rec = maybeDropBloodTrail(tokenDoc, prev.x, prev.y, colorOverride, fx);
   if (rec) await addDecals([rec], { lifetimeMs: trailLifetimeMs(), tokenId: tokenDoc.id });
 });
 
 // moveToken fires once per move after the update completes, with the full
 // movement operation including origin, destination, and the waypoints traversed
 // in that move (movement.passed).
-Hooks.on("moveToken", async (tokenDoc, movement, operation) => {
+Hooks.on("moveToken", async (tokenDoc, movement) => {
   if (!game.settings.get(MODULE_ID, "enableBloodPathTrails")) return;
   if (!canvas?.ready) return;
 
   // Teleports jump the token without travelling — leave no trail.
-  if (operation?.teleport || isTeleportMovement(movement)) return;
+  if (isTeleportMovement(movement)) return;
 
   const actor = tokenDoc.actor;
   if (!actor) return;
 
-  const { disabled, color: colorOverride, suppressBlood } = resolveEffectConfig(tokenDoc);
+  const { disabled, color: colorOverride, suppressBlood, fx } = resolveEffectConfig(tokenDoc);
   if (disabled) return;
 
   const hp = getActorHp(actor);
@@ -399,7 +420,7 @@ Hooks.on("moveToken", async (tokenDoc, movement, operation) => {
     await token.movementAnimationPromise;
   }
 
-  const recs = dropPathTrail(tokenDoc, waypoints, colorOverride);
+  const recs = dropPathTrail(tokenDoc, waypoints, colorOverride, fx);
   if (recs?.length) await addDecals(recs, { lifetimeMs: trailLifetimeMs(), tokenId: tokenDoc.id });
 });
 
@@ -448,11 +469,33 @@ function maybeFlashActor(actor, oldHp) {
   if (delta < 0 && !game.settings.get(MODULE_ID, "flashOnDamage")) return;
   if (delta > 0 && !game.settings.get(MODULE_ID, "flashOnHeal")) return;
 
-  const color = delta < 0 ? 0xff2222 : 0x22cc44;
   for (const token of actor.getActiveTokens(true)) {
-    if (resolveEffectConfig(token.document).disabled) continue;
-    playHitFlash(token, color);
+    const cfg = resolveEffectConfig(token.document);
+    if (cfg.disabled) continue;
+    // Organic: red for a wound, green for healing. Digitized: the program's own
+    // circuit colour tears when it is hit, and a white light restores it.
+    const color = cfg.fx === "derez"
+      ? (delta < 0 ? (cfg.color ?? 0x35d6ff) : 0xe4f6ff)
+      : (delta < 0 ? 0xff2222 : 0x22cc44);
+    playHitFlash(token, color, cfg.fx);
   }
+}
+
+// Where a blow on `token` most likely came from, so spatter can be thrown the
+// other way: the token whose turn it is in combat, or failing that the token
+// of someone targeting the victim. Null when there is no telling.
+function attackOrigin(token) {
+  const acting = game.combat?.started ? game.combat.combatant?.token?.object : null;
+  if (acting && acting !== token && !acting.destroyed && acting.scene === canvas.scene) return acting.center;
+
+  for (const user of game.users ?? []) {
+    if (!user.targets?.has(token)) continue;
+    const source = user.isSelf
+      ? canvas.tokens.controlled.find(t => t !== token)
+      : user.character?.getActiveTokens(true).find(t => t !== token);
+    if (source) return source.center;
+  }
+  return null;
 }
 
 // Spray a radial burst of ground splatter, scaled to the damage taken.
@@ -470,7 +513,7 @@ async function maybeSplatterActor(actor, oldHp) {
   for (const token of actor.getActiveTokens(true)) {
     const cfg = resolveEffectConfig(token.document);
     if (cfg.disabled || cfg.suppressBlood) continue;
-    const recs = dropDamageSplatter(token.document, frac, cfg.color);
+    const recs = dropDamageSplatter(token.document, frac, cfg.color, cfg.fx, attackOrigin(token));
     if (recs?.length) await addDecals(recs, { lifetimeMs: trailLifetimeMs(), tokenId: token.document.id });
   }
 }
@@ -542,7 +585,7 @@ async function applyStateToToken(tokenDoc) {
   const actor = tokenDoc?.actor;
   if (!token || !actor || token.destroyed) return;
 
-  const { disabled, color: colorOverride, suppressBlood, deathStyle } = resolveEffectConfig(tokenDoc);
+  const { disabled, color: colorOverride, suppressBlood, deathStyle, fx } = resolveEffectConfig(tokenDoc);
 
   // Effects disabled for this token/actor — strip everything back to default.
   if (disabled) {
@@ -594,7 +637,7 @@ async function applyStateToToken(tokenDoc) {
   }
 
   if (game.settings.get(MODULE_ID, "enableBleedingOverlay")) {
-    if (state.isBleeding) ensureBleedingOverlay(token, colorOverride);
+    if (state.isBleeding) ensureBleedingOverlay(token, colorOverride, fx);
     else removeBleedingOverlay(tokenDoc.id);
   } else {
     removeBleedingOverlay(tokenDoc.id);

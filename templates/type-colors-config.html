@@ -13,6 +13,28 @@
     </div>
   </div>
 
+  {{!-- Circuit colors for the digitized style --}}
+  <h3 class="atde-dialog-header">{{localize "ATDE.dialog.derezHeader"}}</h3>
+  <p class="notes">{{localize "ATDE.dialog.derezHint"}}</p>
+  <div class="form-group">
+    <label>{{localize "ATDE.dialog.derezColor"}}</label>
+    <div class="form-fields">
+      <input type="color" name="derezColor" value="{{derezColor}}">
+      <button type="button" class="reset-color" data-target="derezColor" data-default="#35d6ff" title="Reset to default">
+        <i class="fas fa-undo"></i>
+      </button>
+    </div>
+  </div>
+  <div class="form-group">
+    <label>{{localize "ATDE.dialog.derezHostileColor"}}</label>
+    <div class="form-fields">
+      <input type="color" name="derezHostileColor" value="{{derezHostileColor}}">
+      <button type="button" class="reset-color" data-target="derezHostileColor" data-default="#ff6a1f" title="Reset to default">
+        <i class="fas fa-undo"></i>
+      </button>
+    </div>
+  </div>
+
   {{!-- Built-in types --}}
   <h3 class="atde-dialog-header">{{localize "ATDE.dialog.builtInTypes"}}</h3>
   {{#each types}}

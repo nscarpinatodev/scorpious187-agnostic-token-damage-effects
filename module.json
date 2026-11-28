@@ -1,11 +1,11 @@
 {
   "id": "scorpious187-agnostic-token-damage-effects",
   "title": "Scorpious187's Agnostic Token Damage Effects",
-  "description": "System-agnostic HP-based saturation, bleeding overlays, blood trails, and death blood pools for tokens. Token Magic FX recommended for desaturation effects.",
+  "description": "System-agnostic HP-based saturation, bleeding overlays, blood trails, damage spatter, and death blood pools for tokens, with a digitized \"derez\" style for worlds set on the Grid. Token Magic FX recommended for desaturation effects.",
   "version": "14.2.2",
   "compatibility": {
     "minimum": "13",
-    "verified": "14.368"
+    "verified": "14.371"
   },
   "authors": [
     {
