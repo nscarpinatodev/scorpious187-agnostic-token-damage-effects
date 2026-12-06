@@ -111,6 +111,120 @@ function computeColorFactors(state, tintColor, applyTint) {
   return { saturation: satEnabled ? state.saturation : 1, red, green, blue };
 }
 
+// ---------------------------------------------------------------------------
+// Token Magic FX write discipline
+// ---------------------------------------------------------------------------
+// Token Magic keeps every filter on a token in ONE array flag. Its
+// addUpdateFilters / addFilters / deleteFilters each read that array as this
+// client currently sees it, change it, and write the whole array back. Two
+// such calls close together therefore race: the second to be sent was built
+// from a copy that does not yet contain the first, and wipes it out when it
+// lands. That is how this module used to erase another module's filters (a
+// spell effect applied at the same moment an Active Effect or an HP change
+// made this module refresh its desaturation filter).
+//
+// Three rules keep this module from being the one that overwrites:
+//  1. Never write when the filter on the token already has the wanted values.
+//     Most refreshes (an effect added, the canvas loading, a setting changed)
+//     change nothing, and used to rewrite the whole array anyway.
+//  2. When a write is needed, send it a moment later, not at once, so that an
+//     update another module issued for the same event has reached this client
+//     and is part of the array Token Magic then reads. Calls made while one is
+//     waiting are folded into it.
+//  3. Remove the filter only if it is there: deleteFilters rewrites the array
+//     even when it finds nothing to delete.
+// main.js adds the last piece: when a token's Token Magic filters change, the
+// token is refreshed, so a filter of ours that someone else's write dropped is
+// put back.
+
+// How long a needed write waits for other updates to land.
+const TMFX_SETTLE_MS = 200;
+
+// token id -> timer of the write waiting to be sent
+const tmfxPending = new Map();
+
+// fxPlayerPermission ON  → TMFX broadcasts non-GM calls to the GM via socket
+// fxPlayerPermission OFF → TMFX setFlag is rejected for non-GM; GM's filter
+//   still replicates to this client, so skipping here is correct.
+function canCallTmfx() {
+  const fxPlayerPerm = game.settings.get('tokenmagic', 'fxPlayerPermission') ?? false;
+  return game.user.isGM || fxPlayerPerm;
+}
+
+// This module's entry in a token's Token Magic filter array, or null.
+function tmfxEntry(tokenDoc) {
+  const filters = tokenDoc?.getFlag?.("tokenmagic", "filters");
+  if (!Array.isArray(filters)) return null;
+  return filters.find(f => f?.tmFilters?.tmFilterId === TMFX_FILTER_ID && f.tmFilters.tmFilterType === "adjustment") ?? null;
+}
+
+// True when the token already carries our filter with these colour factors.
+// Only the values this module sets are compared: a filter someone switched off
+// in Token Magic's own editor still counts, and is left switched off.
+function tmfxUpToDate(tokenDoc, factors) {
+  const params = tmfxEntry(tokenDoc)?.tmFilters?.tmParams;
+  if (!params) return false;
+  return ["saturation", "red", "green", "blue"].every(key => Math.abs(Number(params[key]) - factors[key]) < 0.0005);
+}
+
+// A backstop against two modules rewriting each other's filters for ever: the
+// same values are written to one token at most a few times in a row.
+const TMFX_REPEAT_LIMIT = 3;
+const TMFX_REPEAT_WINDOW_MS = 3000;
+const tmfxRecent = new Map(); // token id -> { key, count, at }
+
+function tmfxWriteAllowed(tokenId, factors) {
+  const key = ["saturation", "red", "green", "blue"].map(k => factors[k].toFixed(4)).join("|");
+  const now = Date.now();
+  const last = tmfxRecent.get(tokenId);
+  if (last && last.key === key && (now - last.at) < TMFX_REPEAT_WINDOW_MS) {
+    if (last.count >= TMFX_REPEAT_LIMIT) return false;
+    last.count += 1;
+    last.at = now;
+    return true;
+  }
+  tmfxRecent.set(tokenId, { key, count: 1, at: now });
+  return true;
+}
+
+function cancelTmfxWrite(tokenId) {
+  const timer = tmfxPending.get(tokenId);
+  if (timer) clearTimeout(timer);
+  tmfxPending.delete(tokenId);
+}
+
+function scheduleTmfxWrite(token, factors) {
+  const tokenDoc = token.document;
+  const tokenId = tokenDoc.id;
+  cancelTmfxWrite(tokenId);
+
+  const timer = setTimeout(async () => {
+    tmfxPending.delete(tokenId);
+    // The world moved on while this waited: check everything again.
+    if (!tokenDoc.parent?.tokens?.has(tokenId)) return; // token deleted
+    if (!tokenMagicAvailable() || !canCallTmfx()) return;
+    if (tmfxUpToDate(tokenDoc, factors)) return;        // another client already wrote it
+    if (!tmfxWriteAllowed(tokenId, factors)) {
+      elog("Token Magic desaturation filter keeps being overwritten; not writing it again for now", tokenDoc.name);
+      return;
+    }
+
+    const params = [{ filterType: "adjustment", filterId: TMFX_FILTER_ID, ...factors }];
+    // The placeable may have been redrawn or destroyed since; the document is
+    // what Token Magic writes to either way.
+    const live = tokenDoc.object && !tokenDoc.object.destroyed ? tokenDoc.object : null;
+    const targets = [live, tokenDoc].filter(Boolean);
+    let success = false;
+    for (const target of targets) {
+      success = await tryApply(target, params);
+      if (success) break;
+    }
+    if (!success) elog("Could not apply Token Magic desaturation filter", tokenDoc);
+  }, TMFX_SETTLE_MS);
+
+  tmfxPending.set(tokenId, timer);
+}
+
 export async function applySaturation(token, state, tintColor = null, applyTint = true) {
   const satEnabled  = game.settings.get(MODULE_ID, "enableSaturation");
   const tintEnabled = game.settings.get(MODULE_ID, "enableDamageTint");
@@ -121,7 +235,7 @@ export async function applySaturation(token, state, tintColor = null, applyTint 
   }
   if (!token) return;
 
-  const { saturation, red, green, blue } = computeColorFactors(state, tintColor, applyTint);
+  const factors = computeColorFactors(state, tintColor, applyTint);
 
   // Prefer Token Magic FX when present — its filters replicate to every client.
   // Otherwise fall back to a per-client native ColorMatrixFilter (no perms, no
@@ -129,43 +243,34 @@ export async function applySaturation(token, state, tintColor = null, applyTint 
   if (tokenMagicAvailable()) {
     clearNativeColor(token);
 
-    // fxPlayerPermission ON  → TMFX broadcasts non-GM calls to the GM via socket
-    // fxPlayerPermission OFF → TMFX setFlag is rejected for non-GM; GM's filter
-    //   still replicates to this client, so skipping here is correct.
-    const fxPlayerPerm = game.settings.get('tokenmagic', 'fxPlayerPermission') ?? false;
-    const canCallTMFX  = game.user.isGM || fxPlayerPerm;
-    dlog(`applySaturation | TMFX path token="${token?.document?.name}" canCallTMFX=${canCallTMFX}`);
-    if (!canCallTMFX) return;
+    const canCall = canCallTmfx();
+    dlog(`applySaturation | TMFX path token="${token?.document?.name}" canCallTMFX=${canCall}`);
+    if (!canCall || !token.document) return;
 
-    const params = [{
-      filterType: "adjustment",
-      filterId: TMFX_FILTER_ID,
-      saturation,
-      red, green, blue
-    }];
-
-    const targets = [token, token.document, [token], [token.document]].filter(Boolean);
-    let success = false;
-    for (const target of targets) {
-      success = (await tryApply(target, params)) || success;
-      if (success) break;
+    if (tmfxUpToDate(token.document, factors)) {
+      // Nothing to change. Also drops a write still waiting from an earlier
+      // call, which this state has overtaken.
+      cancelTmfxWrite(token.document.id);
+      return;
     }
-    if (!success) elog("Could not apply Token Magic desaturation filter", token);
+    scheduleTmfxWrite(token, factors);
   } else {
     dlog(`applySaturation | native fallback token="${token?.document?.name}"`);
-    applyNativeColor(token, saturation, red, green, blue);
+    applyNativeColor(token, factors.saturation, factors.red, factors.green, factors.blue);
   }
 }
 
 export async function clearVisualFilter(token) {
   if (!token) return;
   clearNativeColor(token);
+  if (token.document) cancelTmfxWrite(token.document.id);
 
   if (!tokenMagicAvailable()) return;
-  const fxPlayerPerm = game.settings.get('tokenmagic', 'fxPlayerPermission') ?? false;
-  const canCallTMFX  = game.user.isGM || fxPlayerPerm;
-  if (!canCallTMFX) return;
-  const targets = [token, token.document, [token], [token.document]].filter(Boolean);
+  if (!canCallTmfx()) return;
+  // Nothing of ours on the token: leave its filter array untouched.
+  if (!tmfxEntry(token.document)) return;
+
+  const targets = [token, token.document].filter(Boolean);
   for (const target of targets) {
     const ok = await tryDelete(target, TMFX_FILTER_ID);
     if (ok) break;
