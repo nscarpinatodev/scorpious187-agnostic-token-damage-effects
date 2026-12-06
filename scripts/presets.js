@@ -36,6 +36,26 @@ export const HP_PRESETS = {
       return (type?.value === "custom" ? type.custom : type?.value) || type?.custom || null;
     }
   },
+  dnd35e: {
+    label: "D&D 3.5e",
+    changedPaths: ["system.attributes.hp.value", "system.attributes.hp.max"],
+    resolver: actor => resolveByPaths(actor, "system.attributes.hp.value", "system.attributes.hp.max"),
+    // The D35E system keeps the creature type (undead, construct, magicalBeast,
+    // ...) in attributes.creatureType; details.type holds only the subtypes
+    // ("Evil, Extraplanar, Lawful"), or "None".
+    typeResolver: actor => {
+      const type = foundry.utils.getProperty(actor, "system.attributes.creatureType");
+      if (typeof type !== "string" || !type) return null;
+      if (type !== "outsider") return type;
+      // Outsiders are told apart by alignment subtype: the good ones are
+      // celestials, the evil ones fiends, and the rest (genies, mephits,
+      // natives) are left on the default colour.
+      const subtypes = String(foundry.utils.getProperty(actor, "system.details.type") ?? "").toLowerCase();
+      if (/\b(good|angel|archon|eladrin|guardinal)\b/.test(subtypes)) return "celestial";
+      if (/\bevil\b/.test(subtypes)) return "fiend";
+      return null;
+    }
+  },
   pf1e: {
     label: "Pathfinder 1e",
     changedPaths: ["system.attributes.hp.value", "system.attributes.hp.max"],
@@ -145,6 +165,7 @@ export function getSelectedPreset() {
 
 // Foundry system ids that differ from the preset key they map to.
 const SYSTEM_ALIASES = {
+  D35E: "dnd35e",           // D&D 3.5e SRD
   pf1: "pf1e",              // Pathfinder 1e
   "black-flag": "blackflag" // Tales of the Valiant / Black Flag
 };
