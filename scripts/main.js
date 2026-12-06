@@ -50,6 +50,15 @@ function isTeleportMovement(movement) {
   return (movement.passed?.waypoints ?? []).some(isTeleportWaypoint);
 }
 
+// True when a token update touched its Token Magic filter array (set, changed
+// or removed), as opposed to Token Magic's animation bookkeeping.
+function tmfxFiltersChanged(change) {
+  const tm = change?.flags?.tokenmagic;
+  if (tm === undefined) return false;
+  if (tm === null || typeof tm !== "object") return true; // whole scope replaced or removed
+  return Object.keys(tm).some(key => key === "filters" || key === "-=filters" || key === "==filters");
+}
+
 Hooks.once("init", () => {
   dlog("Scorpious187's Agnostic Token Damage Effects loading");
   registerSettings(refreshAllVisibleTokens);
@@ -339,6 +348,13 @@ Hooks.on("updateToken", async (tokenDoc, change, options) => {
   // A change of ring colour matters too: in the digitized style a token's
   // effects take the colour of its TRON identity ring.
   if (foundry.utils.hasProperty(change, `flags.${MODULE_ID}`) || Object.hasOwn(change, "ring")) {
+    queueTokenRefresh(tokenDoc);
+  }
+
+  // Token Magic keeps all of a token's filters in one array, which any module
+  // may rewrite. If that array changed, check ours is still in it with the
+  // right values; the refresh writes only if it is not (see visuals.js).
+  if (tokenMagicAvailable() && tmfxFiltersChanged(change)) {
     queueTokenRefresh(tokenDoc);
   }
 
