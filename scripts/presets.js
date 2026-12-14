@@ -141,6 +141,29 @@ export const HP_PRESETS = {
       return "humanoid";
     }
   },
+  outgunned: {
+    label: "Outgunned",
+    // Outgunned counts damage up: grit.value is the number of Grit boxes
+    // filled, out of grit.max. The system derives hp (max - filled) during
+    // data preparation, but updates only ever write grit, so watch grit.
+    changedPaths: ["system.grit.value", "system.grit.max"],
+    resolver: actor => {
+      const filled = Number(foundry.utils.getProperty(actor, "system.grit.value"));
+      const max = Number(foundry.utils.getProperty(actor, "system.grit.max"));
+      if (!Number.isFinite(filled) || !Number.isFinite(max) || max <= 0) return null;
+      return { value: Math.min(Math.max(max - filled, 0), max), max };
+    },
+    typeResolver: actor => {
+      // Supporting characters can be animals, or anything named in species
+      // (a drone, a robot dog); heroes and enemies are people.
+      if (actor.type === "support") {
+        const species = String(foundry.utils.getProperty(actor, "system.species") ?? "").toLowerCase();
+        if (/\b(robot|android|drone|droid|machine|cyborg|bot)\b/.test(species)) return "construct";
+        if (foundry.utils.getProperty(actor, "system.animal") === true) return "beast";
+      }
+      return ["character", "support", "enemy"].includes(actor.type) ? "humanoid" : null;
+    }
+  },
   custom: {
     label: "Custom",
     changedPaths: [],
