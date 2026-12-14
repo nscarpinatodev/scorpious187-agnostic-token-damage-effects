@@ -1,7 +1,16 @@
-import { getSelectedPreset } from "./presets.js";
+import { getSelectedPreset, HP_PRESETS, MODULE_ID } from "./presets.js";
+
+// The Custom preset's paths come from settings, so they are not in its
+// changedPaths; read them here so a change to them is noticed.
+function customPaths() {
+  return ["customHpCurrentPath", "customHpMaxPath"]
+    .map(key => game.settings.get(MODULE_ID, key)?.trim())
+    .filter(Boolean);
+}
 
 export function hpRelevantChange(change) {
   const preset = getSelectedPreset();
+  const extraPaths = preset === HP_PRESETS.custom ? customPaths() : [];
   const defaultPaths = [
     "system.attributes.hp.value",
     "system.attributes.hp.max",
@@ -13,7 +22,7 @@ export function hpRelevantChange(change) {
     "system.statistics.health.max"
   ];
 
-  const allPaths = [...new Set([...(preset.changedPaths ?? []), ...defaultPaths])];
+  const allPaths = [...new Set([...(preset.changedPaths ?? []), ...extraPaths, ...defaultPaths])];
   return allPaths.some(path => foundry.utils.hasProperty(change, path));
 }
 
