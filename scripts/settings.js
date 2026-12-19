@@ -1,4 +1,5 @@
-import { MODULE_ID, HP_PRESETS } from "./presets.js";
+import { MODULE_ID } from "./presets.js";
+import { hpPresetChoices } from "./hp-presets.js";
 
 export function registerSettings(refreshAllVisibleTokens) {
   // ── Debug ─────────────────────────────────────────────────────────────────
@@ -18,7 +19,7 @@ export function registerSettings(refreshAllVisibleTokens) {
     scope: "world",
     config: true,
     type: String,
-    choices: Object.fromEntries(Object.entries(HP_PRESETS).map(([k, v]) => [k, v.label])),
+    choices: hpPresetChoices(),
     default: "dnd5e",
     onChange: () => refreshAllVisibleTokens()
   });

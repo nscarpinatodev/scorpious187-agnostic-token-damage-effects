@@ -1,4 +1,6 @@
-import { MODULE_ID, HP_PRESETS, tokenMagicAvailable, presetForSystem } from "./presets.js";
+import { MODULE_ID, tokenMagicAvailable } from "./presets.js";
+import { getHpPreset, presetForSystem } from "./hp-presets.js";
+import { addTokenHudButton } from "./lib.js";
 import { registerSettings } from "./settings.js";
 import { hpRelevantChange, getActorHp } from "./hp-resolver.js";
 import { computeState, applyAlpha, applySaturation, clearVisualFilter, patchTmfxLogging } from "./visuals.js";
@@ -101,7 +103,7 @@ async function maybeAutoConfigurePreset() {
 
   if (mayApply && current !== preset) {
     await game.settings.set(MODULE_ID, "hpPreset", preset);
-    ui.notifications?.info(game.i18n.format("ATDE.notify.autoConfigured", { preset: HP_PRESETS[preset].label }));
+    ui.notifications?.info(game.i18n.format("ATDE.notify.autoConfigured", { preset: getHpPreset(preset).label }));
   }
   await game.settings.set(MODULE_ID, "autoConfiguredSystem", sysId);
 }
@@ -182,31 +184,21 @@ Hooks.on("renderSettingsConfig", (_app, html) => {
 });
 
 // GM-only Token HUD button to toggle all damage effects for a single token.
-Hooks.on("renderTokenHUD", (hud, html) => {
-  if (!game.user.isGM) return;
-  const root = html instanceof HTMLElement ? html : html?.[0];
-  const tokenDoc = hud?.object?.document;
-  if (!root || !tokenDoc) return;
+// The library repaints the icon, tooltip and active state after each click.
+const hudTokenDoc = hud => hud?.document ?? hud?.object?.document;
+const hudEffectsOff = hud => hudTokenDoc(hud)?.getFlag(MODULE_ID, "effectsDisabled") === true;
 
-  const isOff = tokenDoc.getFlag(MODULE_ID, "effectsDisabled") === true;
-  const tip = off => game.i18n.localize(off ? "ATDE.hud.effectsOff" : "ATDE.hud.effectsOn");
-
-  const btn = document.createElement("div");
-  btn.className = "control-icon atde-hud-toggle" + (isOff ? " active" : "");
-  btn.dataset.tooltip = tip(isOff);
-  btn.innerHTML = `<i class="fas fa-tint${isOff ? "-slash" : ""}"></i>`;
-  btn.addEventListener("click", async () => {
-    const nowOff = tokenDoc.getFlag(MODULE_ID, "effectsDisabled") === true;
-    await tokenDoc.setFlag(MODULE_ID, "effectsDisabled", !nowOff);
-    const off = !nowOff;
-    btn.classList.toggle("active", off);
-    btn.dataset.tooltip = tip(off);
-    btn.querySelector("i").className = `fas fa-tint${off ? "-slash" : ""}`;
+addTokenHudButton({
+  cssClass: "atde-hud-toggle",
+  icon: (_actor, hud) => `fas fa-tint${hudEffectsOff(hud) ? "-slash" : ""}`,
+  tooltip: (_actor, hud) => game.i18n.localize(hudEffectsOff(hud) ? "ATDE.hud.effectsOff" : "ATDE.hud.effectsOn"),
+  active: (_actor, hud) => hudEffectsOff(hud),
+  condition: (_actor, hud) => game.user.isGM && !!hudTokenDoc(hud),
+  onClick: async (_actor, hud) => {
+    const tokenDoc = hudTokenDoc(hud);
+    await tokenDoc.setFlag(MODULE_ID, "effectsDisabled", !hudEffectsOff(hud));
     queueTokenRefresh(tokenDoc);
-  });
-
-  const col = root.querySelector(".col.left") ?? root.querySelector(".col.right");
-  col?.appendChild(btn);
+  }
 });
 
 // Inject per-token override controls into the Token Configuration sheet. The

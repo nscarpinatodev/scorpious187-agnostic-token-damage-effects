@@ -1,4 +1,5 @@
-import { getSelectedPreset, HP_PRESETS, MODULE_ID } from "./presets.js";
+import { MODULE_ID } from "./presets.js";
+import { getSelectedPreset, CUSTOM_PRESET } from "./hp-presets.js";
 
 // The Custom preset's paths come from settings, so they are not in its
 // changedPaths; read them here so a change to them is noticed.
@@ -10,7 +11,7 @@ function customPaths() {
 
 export function hpRelevantChange(change) {
   const preset = getSelectedPreset();
-  const extraPaths = preset === HP_PRESETS.custom ? customPaths() : [];
+  const extraPaths = preset === CUSTOM_PRESET ? customPaths() : [];
   const defaultPaths = [
     "system.attributes.hp.value",
     "system.attributes.hp.max",
