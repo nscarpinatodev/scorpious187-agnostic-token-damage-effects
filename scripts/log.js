@@ -1,40 +1,19 @@
 import { MODULE_ID } from "./presets.js";
+import { makeLogger } from "./lib.js";
 
-const PREFIX = "ATDE |";
+// The family's shared logger. Debug output reads the client-scoped "debug"
+// setting, and stays silent before that setting is registered.
+const log = makeLogger(MODULE_ID, "ATDE |");
 
-// Reads the client-scoped "debug" setting. Guarded so calls made before the
-// setting is registered (or outside a game context) simply stay silent.
-function debugEnabled() {
-  try {
-    return game.settings.get(MODULE_ID, "debug") === true;
-  } catch (_) {
-    return false;
-  }
-}
-
-export function isDebug() {
-  return debugEnabled();
-}
+export const isDebug = log.isDebug;
 
 // Verbose developer logging — silent unless the debug setting is on.
-export function dlog(...args) {
-  if (debugEnabled()) console.log(PREFIX, ...args);
-}
-
-export function dwarn(...args) {
-  if (debugEnabled()) console.warn(PREFIX, ...args);
-}
+export const dlog = log.debug;
+export const dwarn = log.debugWarn;
 
 // Collapsed group with a stack trace, used for tracing third-party calls.
 // No-ops entirely unless debug is on.
-export function dtrace(label) {
-  if (!debugEnabled()) return;
-  console.groupCollapsed(`${PREFIX} ${label}`);
-  console.trace("call stack");
-  console.groupEnd();
-}
+export const dtrace = log.trace;
 
 // Genuine errors that should always surface, regardless of the debug setting.
-export function elog(...args) {
-  console.warn(PREFIX, ...args);
-}
+export const elog = log.warn;
