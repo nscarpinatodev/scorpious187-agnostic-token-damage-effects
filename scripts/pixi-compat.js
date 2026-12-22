@@ -1,6 +1,6 @@
 // PIXI forward-compat abstraction.
 //
-// Foundry v13/v14 ship PIXI v7, whose Graphics fill model (beginFill/endFill)
+// Foundry v14 ships PIXI v7, whose Graphics fill model (beginFill/endFill)
 // was removed in PIXI v8, and whose filter classes moved out of PIXI.filters.
 // This module isolates every v7-specific idiom the effects code uses so that a
 // future Foundry that moves to v8 can be supported by editing only this file.

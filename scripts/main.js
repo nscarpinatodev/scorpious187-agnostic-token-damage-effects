@@ -35,7 +35,7 @@ const PRE_MOVE = new Map();
 
 // True when a movement jumped the token to its destination (teleport / displace)
 // instead of travelling there. Blood trails represent blood dripping along a
-// path, so they must not be left for teleports. Since Foundry V13 a teleport is
+// path, so they must not be left for teleports. A teleport is
 // a property of the movement: of the waypoint, or of its movement action's
 // config (CONFIG.Token.movement.actions[<action>].teleport). The update
 // operation's own `teleport` flag is deprecated (it logs a warning when read
@@ -109,13 +109,8 @@ async function maybeAutoConfigurePreset() {
 }
 
 function injectSettingsUI(root) {
-  // Foundry V13 names inputs "module-id.key"; V12 used data-setting-id attributes.
-  // Try both, walking up to the nearest .form-group wrapper.
-  const getEl = key => {
-    return root.querySelector(`[name="${MODULE_ID}.${key}"]`)?.closest(".form-group")
-        ?? root.querySelector(`[data-setting-id="${MODULE_ID}.${key}"]`)
-        ?? null;
-  };
+  // Foundry names inputs "module-id.key"; walk up to the .form-group wrapper.
+  const getEl = key => root.querySelector(`[name="${MODULE_ID}.${key}"]`)?.closest(".form-group") ?? null;
 
   if (!getEl("hpPreset")) return; // Our settings aren't in this root
 
@@ -171,13 +166,10 @@ function injectSettingsUI(root) {
 }
 
 Hooks.on("renderSettingsConfig", (_app, html) => {
-  // html may be an HTMLElement (V13) or a jQuery object (V12)
-  const fromHtml = html instanceof HTMLElement ? html : html?.[0];
-
   // Try the passed element first; if our settings aren't in it, search the live document
-  // (V13 may pass only a partial element depending on how tabs are rendered)
-  const root = (fromHtml && fromHtml.querySelector(`[name="${MODULE_ID}.hpPreset"]`))
-    ? fromHtml
+  // (Foundry may pass only a partial element depending on how tabs are rendered)
+  const root = html.querySelector(`[name="${MODULE_ID}.hpPreset"]`)
+    ? html
     : document.querySelector("#client-settings, .settings-config") ?? document.body;
 
   injectSettingsUI(root);
@@ -204,8 +196,7 @@ addTokenHudButton({
 // Inject per-token override controls into the Token Configuration sheet. The
 // inputs are named `flags.<module>.<key>` so the sheet's native submit writes
 // them straight to the token flags — no custom save handler needed.
-Hooks.on("renderTokenConfig", (app, html) => {
-  const root = html instanceof HTMLElement ? html : html?.[0];
+Hooks.on("renderTokenConfig", (app, root) => {
   const doc = app.document ?? app.object ?? app.token;
   if (!root || !doc) return;
   if (root.querySelector(".atde-token-config")) return; // already injected
@@ -242,8 +233,7 @@ Hooks.on("renderTokenConfig", (app, html) => {
 });
 
 // GM button in the Token scene-controls toolbar to wipe persisted blood on the
-// current scene. Handles both the V13 object-keyed control layout and the
-// legacy V12 array layout.
+// current scene.
 let _clearBloodPrompting = false;
 async function promptClearBlood() {
   if (_clearBloodPrompting) return; // guard against double-invoke
@@ -273,18 +263,9 @@ Hooks.on("getSceneControlButtons", (controls) => {
     visible: true
   };
 
-  if (Array.isArray(controls)) {
-    // V12: array of controls, each with a tools array; uses onClick.
-    const tokenCtl = controls.find(c => c.name === "token" || c.name === "tokens");
-    if (Array.isArray(tokenCtl?.tools)) tokenCtl.tools.push({ ...base, onClick: promptClearBlood });
-  } else if (controls && typeof controls === "object") {
-    // V13+: controls keyed by name, tools keyed by name; uses onChange.
-    const tokenCtl = controls.tokens ?? controls.token;
-    if (tokenCtl?.tools) {
-      base.order = Object.keys(tokenCtl.tools).length;
-      tokenCtl.tools[base.name] = { ...base, onChange: promptClearBlood };
-    }
-  }
+  // Controls and their tools are keyed by name.
+  const tools = controls.tokens?.tools;
+  if (tools) tools[base.name] = { ...base, order: Object.keys(tools).length, onChange: promptClearBlood };
 });
 
 Hooks.on("canvasReady", () => {
