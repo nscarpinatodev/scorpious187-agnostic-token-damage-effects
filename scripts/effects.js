@@ -39,8 +39,8 @@ function styleOf(fx) {
 // decal belongs to the level its token stood on, so there is one container per
 // level: it sits at that level's floor (above the level's background and
 // ground tiles, below its tokens) and is shown only while that level is. A
-// decal with no level (v13, or a record saved before v14.3) goes on the level
-// being viewed.
+// decal with no level (a record saved before v14.3 of this module) goes on the
+// level being viewed.
 //
 // The containers are destroyed when the canvas tears down, so they are
 // recreated lazily on first use after each canvas draw.

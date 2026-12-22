@@ -4,7 +4,7 @@
   "description": "System-agnostic HP-based saturation, bleeding overlays, blood trails, damage spatter, and death blood pools for tokens, with a digitized \"derez\" style for worlds set on the Grid. Token Magic FX recommended for desaturation effects.",
   "version": "14.3.3",
   "compatibility": {
-    "minimum": "13",
+    "minimum": "14",
     "verified": "14.371"
   },
   "authors": [
