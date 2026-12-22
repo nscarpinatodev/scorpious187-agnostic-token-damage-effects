@@ -1,4 +1,5 @@
-import { MODULE_ID, getSelectedPreset } from "./presets.js";
+import { MODULE_ID } from "./presets.js";
+import { getSelectedPreset } from "./hp-presets.js";
 
 // ---------------------------------------------------------------------------
 // Creature type taxonomy
