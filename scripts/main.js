@@ -1,9 +1,10 @@
-import { MODULE_ID, tokenMagicAvailable } from "./presets.js";
+import { MODULE_ID } from "./presets.js";
 import { getHpPreset, presetForSystem } from "./hp-presets.js";
 import { addTokenHudButton } from "./lib.js";
 import { registerSettings } from "./settings.js";
 import { hpRelevantChange, getActorHp } from "./hp-resolver.js";
-import { computeState, applyAlpha, applySaturation, clearVisualFilter, patchTmfxLogging } from "./visuals.js";
+import { computeState, applyAlpha, applySaturation, clearVisualFilter, reattachColorFilter } from "./visuals.js";
+import { removeSavedFilters } from "./saved-filters.js";
 import { resolveEffectConfig } from "./creature-types.js";
 import { TypeColorsConfig } from "./type-colors-config.js";
 import {
@@ -52,8 +53,8 @@ function isTeleportMovement(movement) {
   return (movement.passed?.waypoints ?? []).some(isTeleportWaypoint);
 }
 
-// True when a token update touched its Token Magic filter array (set, changed
-// or removed), as opposed to Token Magic's animation bookkeeping.
+// True when a token update touched its Token Magic FX filter array (set,
+// changed or removed), as opposed to Token Magic's animation bookkeeping.
 function tmfxFiltersChanged(change) {
   const tm = change?.flags?.tokenmagic;
   if (tm === undefined) return false;
@@ -67,19 +68,26 @@ Hooks.once("init", () => {
 });
 
 Hooks.once("ready", () => {
-  if (!tokenMagicAvailable()) {
-    ui.notifications?.info(game.i18n.localize("ATDE.notify.noTmfx"));
-    dlog("Token Magic FX not active — using native ColorMatrixFilter fallback.");
-  }
-  patchTmfxLogging();
-
   // Public API — e.g. game.modules.get(id).api.clearBlood() from a macro.
   const mod = game.modules.get(MODULE_ID);
   if (mod) mod.api = { clearBlood: clearSceneDecals };
   startSweep();
 
   maybeAutoConfigurePreset();
+  cleanUpSavedFilters();
 });
+
+// Earlier versions saved a desaturation filter on tokens (see
+// saved-filters.js). One GM client takes them out of the world; it is a no-op
+// once they are gone.
+async function cleanUpSavedFilters() {
+  const gm = game.users.activeGM;
+  if (gm ? !gm.isSelf : !game.user.isGM) return;
+  const { filters, tokens } = await removeSavedFilters();
+  if (filters > 0) {
+    ui.notifications?.info(game.i18n.format("ATDE.notify.removedSavedFilters", { filters, tokens }));
+  }
+}
 
 // Auto-select the HP preset that matches the world's game system, once per
 // world. Won't override a preset the GM deliberately changed from the default.
@@ -299,6 +307,17 @@ Hooks.on("createToken", tokenDoc => {
   queueTokenRefresh(tokenDoc);
 });
 
+// A token that is redrawn (a new image, a change of size) gets a new mesh,
+// without the colour filter: work its state out again. The first draw of a
+// scene is covered by canvasReady.
+Hooks.on("drawToken", token => {
+  if (!canvas?.ready) return;
+  queueTokenRefresh(token.document);
+});
+
+// Other code may replace a mesh's filter list; put ours back if it was dropped.
+Hooks.on("refreshToken", token => reattachColorFilter(token));
+
 Hooks.on("deleteToken", tokenDoc => {
   clearRuntimeEffects(tokenDoc.id);
   if (tokenDoc.parent?.id === canvas?.scene?.id) forgetTokenDecals(tokenDoc.id);
@@ -324,10 +343,9 @@ Hooks.on("updateToken", async (tokenDoc, change, options) => {
     queueTokenRefresh(tokenDoc);
   }
 
-  // Token Magic keeps all of a token's filters in one array, which any module
-  // may rewrite. If that array changed, check ours is still in it with the
-  // right values; the refresh writes only if it is not (see visuals.js).
-  if (tokenMagicAvailable() && tmfxFiltersChanged(change)) {
+  // Token Magic FX rebuilds the mesh's filter list when a token's saved
+  // filters change; make sure the colour filter is still on it afterwards.
+  if (tmfxFiltersChanged(change)) {
     queueTokenRefresh(tokenDoc);
   }
 
