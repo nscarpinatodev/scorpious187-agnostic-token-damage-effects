@@ -587,7 +587,26 @@ function isDefeated(actor, state) {
   return true; // "zeroHp" (default) — original behaviour
 }
 
-async function applyStateToToken(tokenDoc) {
+// One pass per token at a time. A single change often arrives as two events
+// (an HP update, and the status effect the system adds or removes at 0 HP).
+// Run side by side, both passes read the token before either has written, and
+// both send the same alpha and flag updates; the duplicate is an empty update
+// that still re-renders the actor's sheet. Queued, the second pass finds the
+// work already done.
+const tokenStateQueue = new Map(); // token uuid -> the last pass queued
+
+function applyStateToToken(tokenDoc) {
+  const key = tokenDoc?.uuid;
+  if (!key) return Promise.resolve();
+  const previous = tokenStateQueue.get(key) ?? Promise.resolve();
+  const pass = previous.catch(() => {}).then(() => applyStateNow(tokenDoc));
+  tokenStateQueue.set(key, pass);
+  const done = () => { if (tokenStateQueue.get(key) === pass) tokenStateQueue.delete(key); };
+  pass.then(done, done);
+  return pass;
+}
+
+async function applyStateNow(tokenDoc) {
   const token = tokenDoc?.object;
   const actor = tokenDoc?.actor;
   if (!token || !actor || token.destroyed) return;
