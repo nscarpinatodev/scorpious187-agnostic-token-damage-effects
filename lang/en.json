@@ -11,7 +11,7 @@
   "ATDE.headers.persistence": "Persistence",
 
   "ATDE.settings.debug.name": "Enable Debug Logging",
-  "ATDE.settings.debug.hint": "Log verbose diagnostics (and Token Magic FX call traces) to the browser console. Per-user; leave off for normal play.",
+  "ATDE.settings.debug.hint": "Log verbose diagnostics to the browser console. Per-user; leave off for normal play.",
 
   "ATDE.settings.hpPreset.name": "HP System Preset",
   "ATDE.settings.hpPreset.hint": "Choose a preset HP path for a supported game system, or use Custom.",
@@ -28,7 +28,7 @@
   "ATDE.settings.effectTheme.choices.derez": "Digitized (derez)",
 
   "ATDE.settings.enableSaturation.name": "Enable HP Desaturation",
-  "ATDE.settings.enableSaturation.hint": "Desaturate tokens as HP decreases. Uses Token Magic FX when available, otherwise a built-in colour filter.",
+  "ATDE.settings.enableSaturation.hint": "Desaturate tokens as HP decreases. Drawn on each player's own screen; nothing is saved on the token.",
   "ATDE.settings.enableDamageTint.name": "Enable Creature Type Blood Color Tint",
   "ATDE.settings.enableDamageTint.hint": "Continuously tints the token image toward its blood color as HP decreases, similar to BG3 combat portraits.",
   "ATDE.settings.grayscaleOnDeath.name": "Grayscale Only on Death (No Tint)",
@@ -80,7 +80,7 @@
   "ATDE.hud.effectsOn": "Damage effects: ON (click to disable)",
   "ATDE.hud.effectsOff": "Damage effects: OFF (click to enable)",
 
-  "ATDE.notify.noTmfx": "Scorpious187's Agnostic Token Damage Effects: Token Magic FX is not active — using the built-in colour fallback. Install Token Magic FX for higher-quality desaturation.",
+  "ATDE.notify.removedSavedFilters": "Scorpious187's Agnostic Token Damage Effects: removed {filters} desaturation filters that older versions had saved on {tokens} tokens. They are no longer needed.",
   "ATDE.notify.clearedBlood": "Cleared persisted blood on the current scene.",
   "ATDE.notify.autoConfigured": "Auto-configured the HP preset for this system: {preset}.",
 
